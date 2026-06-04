@@ -8,8 +8,10 @@
     "clients":{
   	"client_1":"root@flclient-1:/in_network_federaed_learning_for_anomaly_detection/FLClients/Output/Models/client/current_global_model.h5",
   	"client_2":"root@flclient-2:/in_network_federaed_learning_for_anomaly_detection/FLClients/Output/Models/client/current_global_model.h5",
+  	"client_3":"root@flclient-3:/in_network_federaed_learning_for_anomaly_detection/FLClients/Output/Models/client/current_global_model.h5",
     "Inference_1":"root@flinference-1:/in_network_federaed_learning_for_anomaly_detection/FLClients/Output/Models/client/current_global_model.h5",
-  	"Inference_2":"root@flinference-2:/in_network_federaed_learning_for_anomaly_detection/FLClients/Output/Models/client/current_global_model.h5"
+  	"Inference_2":"root@flinference-2:/in_network_federaed_learning_for_anomaly_detection/FLClients/Output/Models/client/current_global_model.h5",
+  	"Inference_3":"root@flinference-3:/in_network_federaed_learning_for_anomaly_detection/FLClients/Output/Models/client/current_global_model.h5"
   },
 
   "COMMENTS_": "setting can be NONE, ROUND, BATCH, TIME, SAMPLE: select what's dependable ",

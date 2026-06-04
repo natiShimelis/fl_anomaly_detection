@@ -21,6 +21,7 @@ echo "starting NDPPF_$1 post processing container ..."
 cp /app/confs/ndppf.py /network_data_preprocessing_function/
 
 cd /network_data_preprocessing_function
-echo "running: collected_cpu_topic_$1 preprocessed_cpu_topic_t_$1 preprocessed_cpu_topic_i_$1 ${IKAFKAIP}:${KAFKAPORT} ${EKAFKAIP}:${KAFKAPORT}"
-python3 ndppf.py polling cpu 100 collected_cpu_topic_$1 preprocessed_cpu_topic_t_$1 preprocessed_cpu_topic_i_$1 ${IKAFKAIP}:${KAFKAPORT} ${EKAFKAIP}:${KAFKAPORT}
+echo "running: collected_cpu_topic_ preprocessed_cpu_topic_t_ preprocessed_cpu_topic_i_ ${IKAFKAIP}:${KAFKAPORT} ${EKAFKAIP}:${KAFKAPORT}"
+# Base topic names — ndppf.py appends the client number internally
+python3 ndppf.py polling cpu 100 collected_cpu_topic_$1 preprocessed_cpu_topic_t_ preprocessed_cpu_topic_i_ ${IKAFKAIP}:${KAFKAPORT} ${EKAFKAIP}:${KAFKAPORT}
 # sleep infinity
