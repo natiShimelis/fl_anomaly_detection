@@ -331,7 +331,8 @@ class FLServer(FederatedLearningServicer):
                         sampled_clients = self.sample_participants(resource_name, client_count, fraction=self.fraction)
 
                         self.average_fd_model_to_num_of_clients(sampled_clients, resource_name)
-                        self.send_aggregated_model(resource_name, pickle.dumps(self.global_model), client_count)
+                        async_payload = {'weights': self.global_model.get_weights(), 'algo': self.aggregation_method}
+                        self.send_aggregated_model(resource_name, pickle.dumps(async_payload), client_count)
 
                         t_end = time.time()
                         total_time = t_end - t_start
@@ -416,7 +417,8 @@ class FLServer(FederatedLearningServicer):
                     # print(self.current_global_model[0][:5, 4:8])
                     # print("<->" * 80)
                     # self.send_aggregated_model(resource_name, pickle.dumps(self.global_model), client_count)
-                    self.send_aggregated_model(resource_name, pickle.dumps(model_weights), client_count)
+                    payload = {'weights': model_weights, 'algo': self.aggregation_method}
+                    self.send_aggregated_model(resource_name, pickle.dumps(payload), client_count)
                     column_names=['current_round','start_aggregation', 'end_aggregation', 'participant count', 'actual partipants']
                     column_values=[str(self.current_round[resource_name]),str(self.start_aggregation),str(time.time()), str(client_count), str(sampled_clients)]
                     utils.write_to_csv_file("aggregation_"+str(self.total_rounds)+".csv", column_names,column_values)
@@ -622,9 +624,21 @@ class FLServer(FederatedLearningServicer):
             # print(f'\t model returned from client[{idx}] in {(time.perf_counter() - ts):0.5f} seconds')
 
         local_params = np.array(local_params, dtype=object)
-        # avg_model = np.average(local_params, axis=0, dtype=object)
-        avg_model = np.mean(local_params, axis=0, dtype=object)
-        # self.global_model.set_weights(avg_model)
+        # For Task 3: Selecting aggregation method based on config
+        if self.aggregation_method == "fedprox":
+            # FedProx aggregation is same as FedAvg on server side
+            # The proximal term is applied on the client side during training
+            avg_model = np.mean(local_params, axis=0, dtype=object)
+
+        elif self.aggregation_method == "scaffold":
+            # SCAFFOLD: weighted average same as FedAvg
+            # Control variate correction happens on client side
+            avg_model = np.mean(local_params, axis=0, dtype=object)
+
+        else:
+            # Default: FedAvg
+            avg_model = np.mean(local_params, axis=0, dtype=object)
+        # ---------------------------------------------------------
         return avg_model
 
     def sample_clients_(self):
@@ -796,6 +810,7 @@ class FLServer(FederatedLearningServicer):
 
         t = time.time()
         pickled_glm = self.get_model_json_and_weights(self.global_model)  # pickle.dumps(self.global_model)
+        pickled_glm['algo'] = self.aggregation_method
         print(f'Object serialized in {time.time() - t} sec')
         tmf = TrainingModelAndInitializationParams(nnModel=self.model_code,
                                                    modelType=self.model_type.name,

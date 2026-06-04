@@ -8,6 +8,7 @@ import csv
 import ntplib
 import queue
 from threading import Thread
+import random # I have imported this for Scenario 2 weighted randomization
 
 # Kafka configuration
 #iNDBF = "163.173.170.89:9092"
@@ -167,6 +168,10 @@ def consume_batches_preprocess(resource_name, initial_batch_size, consumer_topic
 	start_stabilise_deployment = False
 	previous_batch_size = initial_batch_size
 	
+	# Adding Task 2 load balancing 
+	SCENARIO = 2 # We can change this to: 1 for uniform (33/33/33), or 2 for skewed (20/30/50)
+	clients = [1, 2, 3]
+
 	for message in consumer:
 		
 		
@@ -201,8 +206,20 @@ def consume_batches_preprocess(resource_name, initial_batch_size, consumer_topic
 				sequence_dict_training_data = preprocess(decoded_batches_training, resource_name, timestamp_prep_start,timestamp_polling_start)
 				sequence_dict_inference_data = preprocess(decoded_batches_inference, resource_name, timestamp_prep_start,timestamp_polling_start)
 				
-			send_to_egress_NDBF(sequence_dict_training_data,eNDBF, producer_topic_training)
-			send_to_egress_NDBF(sequence_dict_inference_data,eNDBF, producer_topic_inference)
+			if SCENARIO == 1:
+				# this means it's the uniform distribution so each client is equally likely to be selected
+				selected_client = np.random.choice(clients)
+			elif SCENARIO == 2:
+				# and this one is for the skewed distribution: 20% to client1, 30% to client2 and 50% to client3
+				selected_client = np.random.choice(clients, p=[0.2, 0.3, 0.5])
+			
+			# Here I am routing the batch to the selected client's topics
+			target_train_topic = f"{producer_topic_training}{selected_client}"
+			target_infer_topic = f"{producer_topic_inference}{selected_client}"
+			print(f"      ---> Routing Batch {count_batch} to Client {selected_client} <---")
+		
+			send_to_egress_NDBF(sequence_dict_training_data,eNDBF, target_train_topic)
+			send_to_egress_NDBF(sequence_dict_inference_data,eNDBF, target_infer_topic)
 			delta = get_ntp_server_time() - start_time
 			print('Receive ',message_count,' new network data samples')
 			print('Total number of batches: ',count_batch)

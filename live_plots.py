@@ -19,6 +19,11 @@ clients = {
         "path": "./Output/flclient-2/anomaly_detection.csv",
         "color": "orange",
         "anomaly_color": "green"
+    },
+    "flclient-3": {
+        "path": "./Output/flclient-3/anomaly_detection.csv",
+        "color": "purple",
+        "anomaly_color": "black"
     }
 }
 

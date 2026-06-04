@@ -228,6 +228,12 @@ class Client:
         self.test_data_percent = test_data_percent
         self.no_training_samples = no_training_samples
 
+        # For task 3 here I added Algorithm Trackers
+        # They are added to maintain SCAFFOLD control variates across training rounds
+        self.algo = "fedavg" # This will be dynamically updated by the server
+        self.c_local = {CPU: None, MEMORY: None, NETWORK: None, DISK: None, ENB: None}
+        self.c_server = {CPU: None, MEMORY: None, NETWORK: None, DISK: None, ENB: None}
+
         self.init()
 
         self.training_data_shape = {}
@@ -281,8 +287,15 @@ class Client:
         self.global_model_size = sys.getsizeof(pickle.dumps(model)) 
         print("Dumpted model")
         print(self.global_model_size)
-        g_model = model.parameters
-        global_model_weights = pickle.loads(g_model)
+        global_model_payload = pickle.loads(model.parameters)
+
+        if isinstance(global_model_payload, dict) and 'weights' in global_model_payload:
+            self.algo = global_model_payload.get('algo', 'fedavg')
+            self.c_server[resource_name] = global_model_payload.get('c_server', None)
+            global_model_weights = global_model_payload['weights']
+        else:
+            global_model_weights = global_model_payload
+
         self.global_model[resource_name].set_weights(global_model_weights)
         return self.global_model[resource_name]
 
@@ -399,11 +412,37 @@ class Client:
 
         st = datetime.now()
 
+        global_weights = k_model.get_weights() if self.algo in ["fedprox", "scaffold"] else None
         self.training_func(x_train, y_train,
-                           self.epochs,
-                           k_model,
-                           batch_size=self.batch_size,
-                           verbose=vr)
+                        self.epochs,
+                        k_model,
+                        batch_size=self.batch_size,
+                        verbose=vr,
+                        aggregation_method=self.algo,
+                        global_weights=global_weights)
+
+        # SCAFFOLD weight correction after training 
+        if self.algo == "scaffold" and self.c_local[resource_name] is not None:
+            corrected_weights = []
+            for w, cl, cs in zip(k_model.get_weights(),
+                                self.c_local[resource_name],
+                                self.c_server[resource_name]):
+                corrected_weights.append(w - self.learning_rate * (cl - cs))
+            k_model.set_weights(corrected_weights)
+
+            new_c_local = []
+            for cl, cs, w_before, w_after in zip(self.c_local[resource_name],
+                                                self.c_server[resource_name],
+                                                global_weights,
+                                                k_model.get_weights()):
+                new_c_local.append(cl - cs + (w_before - w_after) /
+                                (self.epochs * self.learning_rate))
+            self.c_local[resource_name] = new_c_local
+
+        elif self.algo == "scaffold" and self.c_local[resource_name] is None:
+            # First round: initialise to zeros
+            self.c_local[resource_name] = [np.zeros_like(w) for w in k_model.get_weights()]
+            self.c_server[resource_name] = [np.zeros_like(w) for w in k_model.get_weights()]
 
         edt = datetime.now()
 
@@ -506,7 +545,15 @@ class Client:
             print_purple("GET + RESPONSE")
             g_model = self.global_model[resource_name]
             # ----------------------------------------------
-            init_model = pickle.loads(g_model)
+            init_model_payload = pickle.loads(g_model)  # rename this line
+            if isinstance(init_model_payload, dict) and 'weights' in init_model_payload:
+                self.algo = init_model_payload.get('algo', 'fedavg')
+                self.c_server[resource_name] = init_model_payload.get('c_server', None)
+                init_model = init_model_payload['weights']
+            else:
+                init_model = init_model_payload
+            
+            # ------------------------------------------------
             self.global_model_size = sys.getsizeof(init_model) 
 
             self.global_model[resource_name] = init_model
@@ -804,19 +851,52 @@ from tensorflow.keras.callbacks import EarlyStopping
 def current_time():
     return time.time()
     
-def keras_lstm_training(X, y, epochs, model, batch_size=64, verbose=1):
-    # fit model
+# def keras_lstm_training(X, y, epochs, model, batch_size=64, verbose=1):
+#     fit model
 
-    my_callbacks = [
-        EarlyStopping(monitor='loss', patience=4),
-    ]
-    model.fit(X, y, epochs=epochs,
-              batch_size=batch_size,
-              #     validation_split=0.1, # TODO: replace with a vildation data
-              verbose=verbose,
-              callbacks=my_callbacks,
-              shuffle=False)
+#     my_callbacks = [
+#         EarlyStopping(monitor='loss', patience=4),
+#     ]
+#     model.fit(X, y, epochs=epochs,
+#               batch_size=batch_size,
+#               #     validation_split=0.1, # TODO: replace with a vildation data
+#               verbose=verbose,
+#               callbacks=my_callbacks,
+#               shuffle=False)
 
+def keras_lstm_training(X, y, epochs, model, batch_size=64, verbose=1,
+                        aggregation_method="fedavg", global_weights=None, mu=0.01):
+    from tensorflow.keras.callbacks import EarlyStopping
+    import tensorflow as tf
+
+    my_callbacks = [EarlyStopping(monitor='loss', patience=4)]
+
+    if aggregation_method == "fedprox" and global_weights is not None:
+        # TASK 3: FedProx ---
+        # Add proximal term: mu/2 * ||w - w_global||^2 to penalize
+        # large deviations from the global model, helping with heterogeneous data
+        for epoch in range(epochs):
+            with tf.GradientTape() as tape:
+                predictions = model(X, training=True)
+                # Standard reconstruction loss (MSE for autoencoder)
+                base_loss = tf.reduce_mean(tf.square(y - predictions))
+                # Proximal term: penalizes distance from global model
+                prox_term = 0.0
+                for w_local, w_global in zip(model.trainable_variables, global_weights):
+                    prox_term += tf.reduce_sum(tf.square(w_local - w_global))
+                total_loss = base_loss + (mu / 2.0) * prox_term
+
+            gradients = tape.gradient(total_loss, model.trainable_variables)
+            model.optimizer.apply_gradients(zip(gradients, model.trainable_variables))
+            if verbose:
+                print(f"Epoch {epoch+1}/{epochs} - loss: {total_loss.numpy():.4f} "
+                      f"(base: {base_loss.numpy():.4f}, prox: {prox_term.numpy():.4f})")
+    else:
+        # Default: FedAvg or SCAFFOLD (standard training, correction applied after)
+        model.fit(X, y, epochs=epochs, batch_size=batch_size,
+                  verbose=verbose, callbacks=my_callbacks, shuffle=False)
+
+    return model
 
 def get_formatted_elapsed_time(t, dated=False):
     if dated:
